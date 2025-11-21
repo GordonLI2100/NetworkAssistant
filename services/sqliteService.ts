@@ -6,19 +6,13 @@ const DEFAULT_PREVIEW_LIMIT = 5;
 const DEFAULT_RESULT_LIMIT = Number(process.env.RESULT_LIMIT || 100);
 
 // Column names can be customized via env and/or per-call options to adapt to arbitrary SQLite exports
-const ENV_SOURCE_COLUMN = process.env.SOURCE_COLUMN || 'source';
-const ENV_TARGET_COLUMN = process.env.TARGET_COLUMN || 'target';
-const ENV_INTERACTION_COLUMN = process.env.INTERACTION_COLUMN || 'interaction';
-const ENV_SCORE_COLUMN = process.env.SCORE_COLUMN || 'score';
-const ENV_TYPE_COLUMN = process.env.TYPE_COLUMN || 'type';
+const ENV_SOURCE_COLUMN = process.env.SOURCE_COLUMN || 'name1';
+const ENV_TARGET_COLUMN = process.env.TARGET_COLUMN || 'name2';
 
 export interface QueryOptions {
   tableName?: string;
   sourceColumn?: string;
   targetColumn?: string;
-  interactionColumn?: string;
-  scoreColumn?: string;
-  typeColumn?: string;
   limit?: number;
 }
 
@@ -114,34 +108,15 @@ export const queryProteinInteractions = async (proteinName: string, options: Que
 
   const resolvedSource = options.sourceColumn || ENV_SOURCE_COLUMN;
   const resolvedTarget = options.targetColumn || ENV_TARGET_COLUMN;
-  const resolvedInteraction = options.interactionColumn || ENV_INTERACTION_COLUMN;
-  const resolvedScore = options.scoreColumn || ENV_SCORE_COLUMN;
-  const resolvedType = options.typeColumn || ENV_TYPE_COLUMN;
 
   ensureColumns(columns, [resolvedSource, resolvedTarget]);
 
   const safeSource = sanitizeIdentifier(resolvedSource);
   const safeTarget = sanitizeIdentifier(resolvedTarget);
-  const safeInteraction = resolvedInteraction ? sanitizeIdentifier(resolvedInteraction) : null;
-  const safeScore = resolvedScore ? sanitizeIdentifier(resolvedScore) : null;
-  const safeType = resolvedType ? sanitizeIdentifier(resolvedType) : null;
-
-  const selectInteraction = safeInteraction && columns.includes(resolvedInteraction)
-    ? `${safeInteraction} as interaction,`
-    : `'interaction' as interaction,`;
-  const selectScore = safeScore && columns.includes(resolvedScore)
-    ? `${safeScore} as score,`
-    : `NULL as score,`;
-  const selectType = safeType && columns.includes(resolvedType)
-    ? `${safeType} as type`
-    : `'protein' as type`;
 
   const sql = `
     SELECT ${safeSource} as source,
-           ${safeTarget} as target,
-           ${selectInteraction}
-           ${selectScore}
-           ${selectType}
+           ${safeTarget} as target
     FROM ${safeTable}
     WHERE lower(${safeSource}) = lower(?) OR lower(${safeTarget}) = lower(?)
     LIMIT ?;
@@ -152,10 +127,7 @@ export const queryProteinInteractions = async (proteinName: string, options: Que
     table,
     columns: {
       source: resolvedSource,
-      target: resolvedTarget,
-      interaction: resolvedInteraction,
-      score: resolvedScore,
-      type: resolvedType
+      target: resolvedTarget
     },
     limit
   });
@@ -167,9 +139,7 @@ export const queryProteinInteractions = async (proteinName: string, options: Que
     id: proteinName,
     type: 'protein',
     interactions: rows.map((row) => ({
-      partner: String(row.source).toLowerCase() === proteinName.toLowerCase() ? row.target : row.source,
-      type: row.interaction || 'interaction',
-      score: typeof row.score === 'number' ? row.score : (typeof row.score === 'string' ? Number(row.score) : undefined)
+      partner: String(row.source).toLowerCase() === proteinName.toLowerCase() ? row.target : row.source
     }))
   };
 };

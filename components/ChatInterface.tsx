@@ -79,6 +79,27 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
   const chatSessionRef = useRef<Chat | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const tableListRef = useRef<string[] | null>(null);
+  const tableListLoadedRef = useRef(false);
+  
+  const logTokenUsage = async (msgs: ChatMessage[]) => {
+    try {
+      const client = createGeminiClient();
+      const contents = msgs
+        .filter(m => m.text && m.text.trim().length > 0)
+        .map(m => ({
+          role: m.role,
+          parts: [{ text: m.text }]
+        }));
+      const res = await client.models.countTokens({
+        model: 'gemini-2.5-flash',
+        contents
+      });
+      console.log('[Gemini][Tokens]', res);
+    } catch (err) {
+      console.error('[Gemini][Tokens][Error]', err);
+    }
+  };
 
   // Initialize Chat Session
   useEffect(() => {
@@ -126,6 +147,18 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
     
     if (!hasStarted) setHasStarted(true);
 
+    // One-time table list cache
+    if (!tableListLoadedRef.current) {
+      tableListLoadedRef.current = true;
+      try {
+        const tables = await listTables();
+        tableListRef.current = tables;
+        console.log('[Gemini][TableList][Cached]', tables);
+      } catch (err) {
+        console.error('[Gemini][TableList][Error]', err);
+      }
+    }
+
     // Add user message
     const userMsg: ChatMessage = {
       id: Date.now().toString(),
@@ -145,8 +178,21 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
       }]);
 
       // Initial request
-      console.log('[Gemini][Request] user message:', userText);
-      let currentStream = await chatSessionRef.current.sendMessageStream({ message: userText });
+      const tableHint = tableListRef.current && tableListRef.current.length
+        ? `TABLE_HINTS: ${tableListRef.current.join(', ')}`
+        : null;
+      const initialPayload = tableHint
+        ? {
+            role: 'user',
+            parts: [
+              { text: userText },
+              { text: tableHint }
+            ]
+          }
+        : { role: 'user', parts: [{ text: userText }] };
+
+      console.log('[Gemini][Request] user message:', userText, 'tableHint:', tableHint);
+      let currentStream = await chatSessionRef.current.sendMessageStream({ message: initialPayload });
       let accumulatedText = '';
 
       // Agent Loop: Continue processing as long as tools are being called
@@ -269,11 +315,16 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
       }
 
       // Finalize message state
-      setMessages(prev => prev.map(msg => 
-        msg.id === botMsgId 
-          ? { ...msg, isStreaming: false }
-          : msg
-      ));
+      setMessages(prev => {
+        const updated = prev.map(msg => 
+          msg.id === botMsgId 
+            ? { ...msg, isStreaming: false }
+            : msg
+        );
+        // Fire and forget token logging for the full conversation
+        logTokenUsage(updated);
+        return updated;
+      });
 
     } catch (error) {
       console.error("Error sending message:", error);

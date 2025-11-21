@@ -12,7 +12,7 @@
 - `components/ChatInterface.tsx` – Chat UI, streaming loop, tool handling, and triggers for the network canvas.
 - `components/NetworkCanvas.tsx` – Cytoscape wrapper; renders nodes/edges provided by chat.
 - `services/geminiService.ts` – Gemini client/session factory and tool definitions (list tables + table preview + interaction queries + canvas render).
-- `services/sqliteService.ts` – Read-only SQLite accessors (list tables, table preview, and interaction queries) using `sql.js` (WASM) in-browser.
+- `services/sqliteService.ts` – Read-only SQLite accessors (list tables, table preview, and interaction queries; defaults to `name1`/`name2` columns) using `sql.js` (WASM) in-browser.
 - `types.ts` – Shared chat and Cytoscape element types.
 - `vite.config.ts` – Env wiring and aliases (`@` -> project root); exposes `GEMINI_API_KEY` as `process.env.API_KEY`.
 - `public/data/` – Place your `.sqlite` file(s) here; default path is `/data/network.sqlite` when served.
@@ -26,9 +26,10 @@
    - If Gemini emits function calls, each call is executed locally (in-browser via `sql.js`):
      - `listTables` → returns available tables.
      - `inspectTablePreview` → `previewTable` (returns columns + first few rows).
-     - `fetchInteractionPartners` → `queryProteinInteractions` (SQLite lookup; read-only) using explicit column mappings inferred from previews. The JSON result is returned to Gemini.
+     - `fetchInteractionPartners` → `queryProteinInteractions` (SQLite lookup; read-only) using column mappings inferred from previews (defaults assume `name1`/`name2`). The JSON result is returned to Gemini.
      - `renderNetworkGraph` → updates `graphElements` in `App` and opens the canvas via `onOpenCanvas`.
    - The tool results are sent back into `sendMessageStream`, allowing Gemini to continue its reasoning and produce final text.
+   - Optimization: on the first user turn, the app caches table names via `listTables` and sends them as a hidden hint alongside the initial user message to reduce extra tool calls.
 4. When the model finishes, the streaming flag is cleared; the conversation stays in state.
 
 ### Network visualization
@@ -41,7 +42,7 @@
 - Chat session: `createChatSession` binds to `gemini-2.5-flash`, sets a systems-biology oriented instruction, and exposes four function tools:
   - `listTables` (discover available tables).
   - `inspectTablePreview` (column names + first rows to infer schema).
-  - `fetchInteractionPartners` (protein lookup via SQLite; accepts table/column overrides inferred from previews).
+  - `fetchInteractionPartners` (protein lookup via SQLite; accepts table/column overrides inferred from previews; defaults to `name1`/`name2`).
   - `renderNetworkGraph` (expects Cytoscape-style `elements`; also cue to open the canvas).
 - Data backing: `services/sqliteService.ts` reads from a local SQLite file in read-only mode via `sql.js` (WASM). No mock data is used.
 
@@ -60,11 +61,8 @@
    # Optional overrides (defaults shown)
    DB_PATH=/data/network.sqlite
    DB_TABLE=interactions
-   SOURCE_COLUMN=source
-   TARGET_COLUMN=target
-   INTERACTION_COLUMN=interaction
-   SCORE_COLUMN=score
-   TYPE_COLUMN=type
+   SOURCE_COLUMN=name1
+   TARGET_COLUMN=name2
    ```
    Vite loads this file and defines both `process.env.API_KEY` and `process.env.GEMINI_API_KEY`; `geminiService` reads `process.env.API_KEY`.
 4. Put your `.sqlite` file under `public/data/` (or point `DB_PATH` at your preferred location; should be a served path, e.g., `/data/myfile.sqlite`).

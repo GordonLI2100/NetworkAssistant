@@ -28,18 +28,6 @@ const fetchInteractionPartnersTool: FunctionDeclaration = {
                 type: Type.STRING,
                 description: "Column name containing the partner entity."
             },
-            interactionColumn: {
-                type: Type.STRING,
-                description: "Column name describing the interaction type."
-            },
-            scoreColumn: {
-                type: Type.STRING,
-                description: "Column name containing scores/confidence."
-            },
-            typeColumn: {
-                type: Type.STRING,
-                description: "Column name describing the node type."
-            },
             limit: {
                 type: Type.INTEGER,
                 description: "Maximum rows to return (bounded)."
@@ -114,8 +102,8 @@ export const createChatSession = (client: GoogleGenAI): Chat => {
         systemInstruction: `You are an expert systems biologist assistant within NetworkAnalyst.
 
         WORKFLOW:
-        1. If unsure which table to use, call 'listTables'. Then call 'inspectTablePreview' to read column names and sample rows. Infer which columns correspond to source/target/interaction/score/type.
-        2. When querying interactions (e.g. "interaction partners of protein X"), call 'fetchInteractionPartners' and pass explicit column mappings (sourceColumn, targetColumn, interactionColumn, scoreColumn, typeColumn) based on the preview.
+        1. If unsure which table to use, call 'listTables'. Then call 'inspectTablePreview' to read column names and sample rows. Infer which columns correspond to source/target (default columns are name1/name2).
+        2. When querying interactions (e.g. "interaction partners of protein X"), call 'fetchInteractionPartners' and pass explicit column mappings (sourceColumn, targetColumn) based on the preview (defaults are name1/name2).
         3. Based on the data returned, answer the user's question textually.
         4. THEN, ask if they want to visualize this network.
         5. OR, if they explicitly asked to "visualize" or "show the graph" initially, call 'fetchInteractionPartners' AND THEN immediately call 'renderNetworkGraph' with the data constructed from the fetch result.
