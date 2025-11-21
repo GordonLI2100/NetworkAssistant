@@ -1,0 +1,5 @@
+{
+  "name": "NetworkAnalyst Chat",
+  "description": "A clone of the NetworkAnalyst interface with a Gemini 2.5 Flash powered chatbot replacing the central navigation.",
+  "requestFramePermissions": []
+}
