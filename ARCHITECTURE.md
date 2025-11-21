@@ -11,9 +11,8 @@
 - `components/Header.tsx` / `Footer.tsx` – Static chrome.
 - `components/ChatInterface.tsx` – Chat UI, streaming loop, tool handling, and triggers for the network canvas.
 - `components/NetworkCanvas.tsx` – Cytoscape wrapper; renders nodes/edges provided by chat.
-- `services/geminiService.ts` – Gemini client/session factory and tool definitions (table preview + interaction queries + canvas render).
-- `services/sqliteService.ts` – Read-only SQLite accessors (table preview and protein interaction queries) using `sql.js` (WASM) in-browser.
-- `services/proteinDatabase.ts` – Prior mock interaction data (kept for reference; not used by the chat loop now).
+- `services/geminiService.ts` – Gemini client/session factory and tool definitions (list tables + table preview + interaction queries + canvas render).
+- `services/sqliteService.ts` – Read-only SQLite accessors (list tables, table preview, and interaction queries) using `sql.js` (WASM) in-browser.
 - `types.ts` – Shared chat and Cytoscape element types.
 - `vite.config.ts` – Env wiring and aliases (`@` -> project root); exposes `GEMINI_API_KEY` as `process.env.API_KEY`.
 - `public/data/` – Place your `.sqlite` file(s) here; default path is `/data/network.sqlite` when served.
@@ -25,8 +24,9 @@
 3. Streaming loop:
    - Text chunks append to the current model message in real time.
    - If Gemini emits function calls, each call is executed locally (in-browser via `sql.js`):
+     - `listTables` → returns available tables.
      - `inspectTablePreview` → `previewTable` (returns columns + first few rows).
-     - `fetchInteractionPartners` → `queryProteinInteractions` (SQLite lookup; read-only). The JSON result is returned to Gemini.
+     - `fetchInteractionPartners` → `queryProteinInteractions` (SQLite lookup; read-only) using explicit column mappings inferred from previews. The JSON result is returned to Gemini.
      - `renderNetworkGraph` → updates `graphElements` in `App` and opens the canvas via `onOpenCanvas`.
    - The tool results are sent back into `sendMessageStream`, allowing Gemini to continue its reasoning and produce final text.
 4. When the model finishes, the streaming flag is cleared; the conversation stays in state.
@@ -37,13 +37,13 @@
 - Nodes are styled by `type` (`transcription_factor` gets a diamond; default proteins are blue ellipses); edges are directed with arrowheads.
 - Toolbar actions: fit-to-screen, zoom in/out, and close (signals `App` to hide the panel).
 
-### Gemini integration and tools
 - Client creation: `createGeminiClient` uses `process.env.API_KEY` (injected from `GEMINI_API_KEY` via Vite).
-- Chat session: `createChatSession` binds to `gemini-2.5-flash`, sets a systems-biology oriented instruction, and exposes three function tools:
+- Chat session: `createChatSession` binds to `gemini-2.5-flash`, sets a systems-biology oriented instruction, and exposes four function tools:
+  - `listTables` (discover available tables).
   - `inspectTablePreview` (column names + first rows to infer schema).
-  - `fetchInteractionPartners` (protein lookup via SQLite; optional table override).
+  - `fetchInteractionPartners` (protein lookup via SQLite; accepts table/column overrides inferred from previews).
   - `renderNetworkGraph` (expects Cytoscape-style `elements`; also cue to open the canvas).
-- Data backing: `services/sqliteService.ts` reads from a local SQLite file in read-only mode; the prior mock DB remains as a reference but is unused.
+- Data backing: `services/sqliteService.ts` reads from a local SQLite file in read-only mode via `sql.js` (WASM). No mock data is used.
 
 ### Styling and UI notes
 - Tailwind is pulled from CDN (no local PostCSS/Vite plugin). Colors and fonts (Roboto/Lora) are configured inline in `index.html`.

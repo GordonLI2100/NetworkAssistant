@@ -5,12 +5,22 @@ const DEFAULT_TABLE = process.env.DB_TABLE || 'interactions';
 const DEFAULT_PREVIEW_LIMIT = 5;
 const DEFAULT_RESULT_LIMIT = Number(process.env.RESULT_LIMIT || 100);
 
-// Column names can be customized via env to adapt to existing SQLite exports
-const SOURCE_COLUMN = process.env.SOURCE_COLUMN || 'source';
-const TARGET_COLUMN = process.env.TARGET_COLUMN || 'target';
-const INTERACTION_COLUMN = process.env.INTERACTION_COLUMN || 'interaction';
-const SCORE_COLUMN = process.env.SCORE_COLUMN || 'score';
-const TYPE_COLUMN = process.env.TYPE_COLUMN || 'type';
+// Column names can be customized via env and/or per-call options to adapt to arbitrary SQLite exports
+const ENV_SOURCE_COLUMN = process.env.SOURCE_COLUMN || 'source';
+const ENV_TARGET_COLUMN = process.env.TARGET_COLUMN || 'target';
+const ENV_INTERACTION_COLUMN = process.env.INTERACTION_COLUMN || 'interaction';
+const ENV_SCORE_COLUMN = process.env.SCORE_COLUMN || 'score';
+const ENV_TYPE_COLUMN = process.env.TYPE_COLUMN || 'type';
+
+export interface QueryOptions {
+  tableName?: string;
+  sourceColumn?: string;
+  targetColumn?: string;
+  interactionColumn?: string;
+  scoreColumn?: string;
+  typeColumn?: string;
+  limit?: number;
+}
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
 let dbPromise: Promise<Database> | null = null;
@@ -38,6 +48,7 @@ const loadDatabase = async (dbPath: string) => {
   }
   const buffer = await response.arrayBuffer();
   const SQL = await loadSql();
+  console.log('[SQLite] Loaded database bytes:', buffer.byteLength, 'from', dbPath);
   return new SQL.Database(new Uint8Array(buffer));
 };
 
@@ -65,12 +76,21 @@ const getColumns = (db: Database, tableName: string) => {
   return rows.map((r) => r.name as string);
 };
 
+export const listTables = async () => {
+  const db = await getDb();
+  const rows = runQuery(db, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';`);
+  return rows.map((r) => r.name as string);
+};
+
 export const previewTable = async (tableName?: string, limit: number = DEFAULT_PREVIEW_LIMIT) => {
   const db = await getDb();
   const table = tableName || DEFAULT_TABLE;
   const safeTable = sanitizeIdentifier(table);
-  const previewLimit = Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.min(Number(limit), DEFAULT_RESULT_LIMIT) : DEFAULT_PREVIEW_LIMIT;
+  const previewLimit = Number.isFinite(Number(limit)) && Number(limit) > 0
+    ? Math.min(Number(limit), DEFAULT_RESULT_LIMIT)
+    : DEFAULT_PREVIEW_LIMIT;
   const columns = getColumns(db, table);
+  console.log('[SQLite] Preview table:', { table, limit: previewLimit });
   const rows = runQuery(db, `SELECT * FROM ${safeTable} LIMIT ?;`, [previewLimit]);
   return { table, columns, rows };
 };
@@ -82,26 +102,37 @@ const ensureColumns = (columns: string[], required: string[]) => {
   }
 };
 
-export const queryProteinInteractions = async (proteinName: string, tableName?: string) => {
+export const queryProteinInteractions = async (proteinName: string, options: QueryOptions = {}) => {
   const db = await getDb();
-  const table = tableName || DEFAULT_TABLE;
+  const table = options.tableName || DEFAULT_TABLE;
   const safeTable = sanitizeIdentifier(table);
-  const safeSource = sanitizeIdentifier(SOURCE_COLUMN);
-  const safeTarget = sanitizeIdentifier(TARGET_COLUMN);
-  const safeInteraction = INTERACTION_COLUMN ? sanitizeIdentifier(INTERACTION_COLUMN) : null;
-  const safeScore = SCORE_COLUMN ? sanitizeIdentifier(SCORE_COLUMN) : null;
-  const safeType = TYPE_COLUMN ? sanitizeIdentifier(TYPE_COLUMN) : null;
+  const limit = Number.isFinite(Number(options.limit)) && Number(options.limit) > 0
+    ? Math.min(Number(options.limit), DEFAULT_RESULT_LIMIT)
+    : DEFAULT_RESULT_LIMIT;
 
   const columns = getColumns(db, table);
-  ensureColumns(columns, [SOURCE_COLUMN, TARGET_COLUMN]);
 
-  const selectInteraction = safeInteraction && columns.includes(INTERACTION_COLUMN)
+  const resolvedSource = options.sourceColumn || ENV_SOURCE_COLUMN;
+  const resolvedTarget = options.targetColumn || ENV_TARGET_COLUMN;
+  const resolvedInteraction = options.interactionColumn || ENV_INTERACTION_COLUMN;
+  const resolvedScore = options.scoreColumn || ENV_SCORE_COLUMN;
+  const resolvedType = options.typeColumn || ENV_TYPE_COLUMN;
+
+  ensureColumns(columns, [resolvedSource, resolvedTarget]);
+
+  const safeSource = sanitizeIdentifier(resolvedSource);
+  const safeTarget = sanitizeIdentifier(resolvedTarget);
+  const safeInteraction = resolvedInteraction ? sanitizeIdentifier(resolvedInteraction) : null;
+  const safeScore = resolvedScore ? sanitizeIdentifier(resolvedScore) : null;
+  const safeType = resolvedType ? sanitizeIdentifier(resolvedType) : null;
+
+  const selectInteraction = safeInteraction && columns.includes(resolvedInteraction)
     ? `${safeInteraction} as interaction,`
     : `'interaction' as interaction,`;
-  const selectScore = safeScore && columns.includes(SCORE_COLUMN)
+  const selectScore = safeScore && columns.includes(resolvedScore)
     ? `${safeScore} as score,`
     : `NULL as score,`;
-  const selectType = safeType && columns.includes(TYPE_COLUMN)
+  const selectType = safeType && columns.includes(resolvedType)
     ? `${safeType} as type`
     : `'protein' as type`;
 
@@ -116,7 +147,19 @@ export const queryProteinInteractions = async (proteinName: string, tableName?: 
     LIMIT ?;
   `;
 
-  const rows = runQuery(db, sql, [proteinName, proteinName, DEFAULT_RESULT_LIMIT]);
+  console.log('[SQLite] Query interactions:', {
+    proteinName,
+    table,
+    columns: {
+      source: resolvedSource,
+      target: resolvedTarget,
+      interaction: resolvedInteraction,
+      score: resolvedScore,
+      type: resolvedType
+    },
+    limit
+  });
+  const rows = runQuery(db, sql, [proteinName, proteinName, limit]);
 
   if (!rows.length) return null;
 

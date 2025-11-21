@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Sparkles, Network, RotateCcw, Loader2 } from 'lucide-react';
 import { createGeminiClient, createChatSession } from '../services/geminiService';
-import { queryProteinInteractions, previewTable } from '../services/sqliteService';
+import { queryProteinInteractions, previewTable, listTables } from '../services/sqliteService';
 import { ChatMessage, CytoscapeElement } from '../types';
 import { Chat } from '@google/genai';
 import ReactMarkdown from 'react-markdown';
@@ -145,6 +145,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
       }]);
 
       // Initial request
+      console.log('[Gemini][Request] user message:', userText);
       let currentStream = await chatSessionRef.current.sendMessageStream({ message: userText });
       let accumulatedText = '';
 
@@ -154,6 +155,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
           
           // Consume the stream (Model's response + potential tool calls)
           for await (const chunk of currentStream) {
+            console.log('[Gemini][StreamChunk]', JSON.stringify(chunk));
             // Safely iterate through parts to handle mixed content (text + function calls)
             const parts = chunk.candidates?.[0]?.content?.parts || [];
             let chunkHasText = false;
@@ -191,7 +193,17 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
             if (call.name === 'fetchInteractionPartners') {
                 const args = call.args as any;
                 try {
-                    const proteinData = await queryProteinInteractions(args.proteinName, args.tableName);
+                    console.log('[Gemini][Tool] fetchInteractionPartners args:', args);
+                    const proteinData = await queryProteinInteractions(args.proteinName, {
+                      tableName: args.tableName,
+                      sourceColumn: args.sourceColumn,
+                      targetColumn: args.targetColumn,
+                      interactionColumn: args.interactionColumn,
+                      scoreColumn: args.scoreColumn,
+                      typeColumn: args.typeColumn,
+                      limit: args.limit
+                    });
+                    console.log('[Gemini][Tool] fetchInteractionPartners result:', proteinData);
                     functionResponseResult = {
                         result: proteinData ? JSON.stringify(proteinData) : "No data found for this protein."
                     };
@@ -204,6 +216,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
             // TOOL 2: Render Graph
             else if (call.name === 'renderNetworkGraph') {
                 const args = call.args as any;
+                console.log('[Gemini][Tool] renderNetworkGraph args:', args);
                 if (onUpdateGraph && args.elements) {
                     onUpdateGraph(args.elements);
                 }
@@ -218,11 +231,26 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
             else if (call.name === 'inspectTablePreview') {
                 const args = call.args as any;
                 try {
+                    console.log('[Gemini][Tool] inspectTablePreview args:', args);
                     const preview = await previewTable(args.tableName, args.limit);
+                    console.log('[Gemini][Tool] inspectTablePreview result:', preview);
                     functionResponseResult = { result: JSON.stringify(preview) };
                 } catch (err: any) {
                     console.error("Table preview error", err);
                     functionResponseResult = { error: err?.message || 'Unable to preview table' };
+                }
+            }
+            
+            // TOOL 4: List Tables
+            else if (call.name === 'listTables') {
+                try {
+                    console.log('[Gemini][Tool] listTables');
+                    const tables = await listTables();
+                    console.log('[Gemini][Tool] listTables result:', tables);
+                    functionResponseResult = { result: JSON.stringify(tables) };
+                } catch (err: any) {
+                    console.error("List tables error", err);
+                    functionResponseResult = { error: err?.message || 'Unable to list tables' };
                 }
             }
 
@@ -236,6 +264,7 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
           }
 
           // Send tool results back to Gemini and get the next stream (recurse)
+          console.log('[Gemini][FunctionResponses]', JSON.stringify(functionResponseParts));
           currentStream = await chatSessionRef.current.sendMessageStream({ message: functionResponseParts });
       }
 

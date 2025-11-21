@@ -19,10 +19,41 @@ const fetchInteractionPartnersTool: FunctionDeclaration = {
             tableName: {
                 type: Type.STRING,
                 description: "Optional override for the SQLite table name if the dataset uses a non-default table."
+            },
+            sourceColumn: {
+                type: Type.STRING,
+                description: "Column name containing the source/primary entity."
+            },
+            targetColumn: {
+                type: Type.STRING,
+                description: "Column name containing the partner entity."
+            },
+            interactionColumn: {
+                type: Type.STRING,
+                description: "Column name describing the interaction type."
+            },
+            scoreColumn: {
+                type: Type.STRING,
+                description: "Column name containing scores/confidence."
+            },
+            typeColumn: {
+                type: Type.STRING,
+                description: "Column name describing the node type."
+            },
+            limit: {
+                type: Type.INTEGER,
+                description: "Maximum rows to return (bounded)."
             }
         },
         required: ["proteinName"]
     }
+};
+
+// TOOL 2: Inspect table list
+const listTablesTool: FunctionDeclaration = {
+    name: "listTables",
+    description: "Lists available tables in the SQLite database so the model can choose which one to inspect/query.",
+    parameters: { type: Type.OBJECT, properties: {} }
 };
 
 // TOOL 2: Inspect table preview
@@ -83,8 +114,8 @@ export const createChatSession = (client: GoogleGenAI): Chat => {
         systemInstruction: `You are an expert systems biologist assistant within NetworkAnalyst.
 
         WORKFLOW:
-        1. If the schema is unclear, call 'inspectTablePreview' first to read column names and sample rows. Use that to map the correct columns.
-        2. If user asks about interactions (e.g. "partners of Hes1"), call 'fetchInteractionPartners'.
+        1. If unsure which table to use, call 'listTables'. Then call 'inspectTablePreview' to read column names and sample rows. Infer which columns correspond to source/target/interaction/score/type.
+        2. When querying interactions (e.g. "interaction partners of protein X"), call 'fetchInteractionPartners' and pass explicit column mappings (sourceColumn, targetColumn, interactionColumn, scoreColumn, typeColumn) based on the preview.
         3. Based on the data returned, answer the user's question textually.
         4. THEN, ask if they want to visualize this network.
         5. OR, if they explicitly asked to "visualize" or "show the graph" initially, call 'fetchInteractionPartners' AND THEN immediately call 'renderNetworkGraph' with the data constructed from the fetch result.
@@ -100,7 +131,7 @@ export const createChatSession = (client: GoogleGenAI): Chat => {
         - Be academic but concise.
         - When 'renderNetworkGraph' is called, your text response MUST start with "Opening Network Canvas..." followed by a brief description of what is being shown.`,
         thinkingConfig: { thinkingBudget: 0 },
-        tools: [{ functionDeclarations: [inspectTablePreviewTool, fetchInteractionPartnersTool, renderNetworkGraphTool] }]
+        tools: [{ functionDeclarations: [listTablesTool, inspectTablePreviewTool, fetchInteractionPartnersTool, renderNetworkGraphTool] }]
     }
   });
 };
