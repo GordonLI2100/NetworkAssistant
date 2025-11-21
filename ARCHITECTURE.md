@@ -12,19 +12,20 @@
 - `components/ChatInterface.tsx` – Chat UI, streaming loop, tool handling, and triggers for the network canvas.
 - `components/NetworkCanvas.tsx` – Cytoscape wrapper; renders nodes/edges provided by chat.
 - `services/geminiService.ts` – Gemini client/session factory and tool definitions (table preview + interaction queries + canvas render).
-- `services/sqliteService.ts` – Read-only SQLite accessors (table preview and protein interaction queries) using `sqlite3` async APIs.
+- `services/sqliteService.ts` – Read-only SQLite accessors (table preview and protein interaction queries) using `sql.js` (WASM) in-browser.
 - `services/proteinDatabase.ts` – Prior mock interaction data (kept for reference; not used by the chat loop now).
 - `types.ts` – Shared chat and Cytoscape element types.
 - `vite.config.ts` – Env wiring and aliases (`@` -> project root); exposes `GEMINI_API_KEY` as `process.env.API_KEY`.
-- `data/` – Place your `.sqlite` file(s) here; default path is `data/network.sqlite`.
+- `public/data/` – Place your `.sqlite` file(s) here; default path is `/data/network.sqlite` when served.
+- `public/sql-wasm.wasm` – wasm file required by `sql.js` (copy from `node_modules/sql.js/dist/sql-wasm.wasm` after install).
 
 ### Runtime flow
 1. User types in the chat input (`ChatInterface`).
 2. On send, the message is streamed through a Gemini chat session created in `geminiService`. A temporary “streaming” model message is added to state.
 3. Streaming loop:
    - Text chunks append to the current model message in real time.
-   - If Gemini emits function calls, each call is executed locally:
-     - `inspectTablePreview` → `previewTable` in the SQLite service (returns columns + first few rows).
+   - If Gemini emits function calls, each call is executed locally (in-browser via `sql.js`):
+     - `inspectTablePreview` → `previewTable` (returns columns + first few rows).
      - `fetchInteractionPartners` → `queryProteinInteractions` (SQLite lookup; read-only). The JSON result is returned to Gemini.
      - `renderNetworkGraph` → updates `graphElements` in `App` and opens the canvas via `onOpenCanvas`.
    - The tool results are sent back into `sendMessageStream`, allowing Gemini to continue its reasoning and produce final text.
@@ -51,11 +52,13 @@
 
 ### Running locally and adding your Gemini key
 1. Install deps: `npm install`.
-2. Create `.env.local` in the project root with your key and (optional) DB config:
+2. Copy the wasm runtime required by `sql.js` into `public/`:
+   - `cp node_modules/sql.js/dist/sql-wasm.wasm public/sql-wasm.wasm`
+3. Create `.env.local` in the project root with your key and (optional) DB config:
    ```
    GEMINI_API_KEY=your_key_here
    # Optional overrides (defaults shown)
-   DB_PATH=data/network.sqlite
+   DB_PATH=/data/network.sqlite
    DB_TABLE=interactions
    SOURCE_COLUMN=source
    TARGET_COLUMN=target
@@ -64,7 +67,6 @@
    TYPE_COLUMN=type
    ```
    Vite loads this file and defines both `process.env.API_KEY` and `process.env.GEMINI_API_KEY`; `geminiService` reads `process.env.API_KEY`.
-3. Put your `.sqlite` file under `data/` (or point `DB_PATH` at your preferred location). All DB access runs in read-only mode via `sqlite3`.
-4. Start dev server: `npm run dev` (defaults to `http://localhost:3000`).
-5. Open the browser, chat, and use the canvas toggle button (network icon) to view rendered graphs.
-6. Note: SQLite calls run in the Node/Vite environment, not the browser; ensure the DB path is reachable from the dev server host.
+4. Put your `.sqlite` file under `public/data/` (or point `DB_PATH` at your preferred location; should be a served path, e.g., `/data/myfile.sqlite`).
+5. Start dev server: `npm run dev` (defaults to `http://localhost:3000`).
+6. Open the browser, chat, and use the canvas toggle button (network icon) to view rendered graphs. SQLite is read in-browser via `sql.js`, so the DB must be fetchable over HTTP from the app.
