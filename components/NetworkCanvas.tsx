@@ -36,6 +36,18 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({ onClose, elements }) => {
             }
           },
           {
+            selector: 'node[query]',
+            style: {
+              'background-color': '#F97316',
+              'border-color': '#111827',
+              'border-width': 3,
+              'width': '48px',
+              'height': '48px',
+              'font-size': '13px',
+              'color': '#111827'
+            }
+          },
+          {
             selector: 'node[type="transcription_factor"]',
             style: {
               'background-color': '#F4977A', // Orange for TFs
@@ -91,6 +103,26 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({ onClose, elements }) => {
         
         // Add new
         cy.add(elements);
+        
+        // If no query flag provided, infer query nodes by highest degree to ensure they stand out
+        const providedQuery = cy.nodes('[query]').length > 0;
+        if (!providedQuery) {
+            const nodes = cy.nodes();
+            let maxDegree = -1;
+            let hubs = cy.collection();
+            nodes.forEach((n) => {
+                const deg = n.degree();
+                if (deg > maxDegree) {
+                    maxDegree = deg;
+                    hubs = cy.collection(n);
+                } else if (deg === maxDegree) {
+                    hubs = hubs.add(n);
+                }
+            });
+            if (maxDegree >= 0 && hubs.length > 0) {
+                hubs.forEach(n => n.data('query', true));
+            }
+        }
         
         // Run Layout
         cy.layout({ 

@@ -3,7 +3,7 @@ import { Send, Sparkles, Network, RotateCcw, Loader2 } from 'lucide-react';
 import { createGeminiClient, createChatSession } from '../services/geminiService';
 import { queryProteinInteractions, previewTable, listTables } from '../services/sqliteService';
 import { ChatMessage, CytoscapeElement } from '../types';
-import { Chat } from '@google/genai';
+import { Chat, type PartListUnion } from '@google/genai';
 import ReactMarkdown from 'react-markdown';
 
 interface InputAreaProps {
@@ -68,9 +68,10 @@ const InputArea: React.FC<InputAreaProps> = ({
 interface ChatInterfaceProps {
     onOpenCanvas?: () => void;
     onUpdateGraph?: (elements: CytoscapeElement[]) => void;
+    onCloseCanvas?: () => void;
 }
 
-const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGraph }) => {
+const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGraph, onCloseCanvas }) => {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputValue, setInputValue] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -133,6 +134,9 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
     setInputValue('');
     setHasStarted(false);
     setIsLoading(false);
+    // Also clear and close the visualization canvas
+    if (onUpdateGraph) onUpdateGraph([]);
+    if (onCloseCanvas) onCloseCanvas();
     
     const client = createGeminiClient();
     chatSessionRef.current = createChatSession(client);
@@ -181,18 +185,12 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
       const tableHint = tableListRef.current && tableListRef.current.length
         ? `TABLE_HINTS: ${tableListRef.current.join(', ')}`
         : null;
-      const initialPayload = tableHint
-        ? {
-            role: 'user',
-            parts: [
-              { text: userText },
-              { text: tableHint }
-            ]
-          }
-        : { role: 'user', parts: [{ text: userText }] };
+      const initialMessage: PartListUnion = tableHint
+        ? [{ text: userText }, { text: tableHint }]
+        : { text: userText };
 
       console.log('[Gemini][Request] user message:', userText, 'tableHint:', tableHint);
-      let currentStream = await chatSessionRef.current.sendMessageStream({ message: initialPayload });
+      let currentStream = await chatSessionRef.current.sendMessageStream({ message: initialMessage });
       let accumulatedText = '';
 
       // Agent Loop: Continue processing as long as tools are being called
@@ -416,6 +414,22 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
                   textareaRef={textareaRef}
                   onOpenCanvas={onOpenCanvas}
                />
+
+               <div className={`flex flex-wrap justify-center gap-3 overflow-hidden transition-all duration-700 ease-in-out ${hasStarted ? 'max-h-0 opacity-0 translate-y-4 pointer-events-none mt-0' : 'max-h-[200px] opacity-100 translate-y-0 mt-4'}`}>
+                  {[
+                    "What are the interaction partners of CCL21?",
+                    "Visualize the interaction network of Wnt3a"
+                  ].map((text, i) => (
+                    <button 
+                      key={i}
+                      onClick={() => setInputValue(text)}
+                      className="bg-white text-gray-700 px-5 py-3 rounded-[2rem] border border-gray-200 hover:text-orange-600 hover:border-orange-200 transition-all text-sm font-medium"
+                    >
+                      {text}
+                    </button>
+                  ))}
+               </div>
+
                <div className={`text-center mt-3 transition-opacity duration-700 ${hasStarted ? 'opacity-100' : 'opacity-0'}`}>
                   <p className="text-[10px] text-gray-400">AI can make mistakes. Please review generated information.</p>
                </div>

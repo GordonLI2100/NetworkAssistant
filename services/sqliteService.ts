@@ -14,6 +14,9 @@ export interface QueryOptions {
   sourceColumn?: string;
   targetColumn?: string;
   limit?: number;
+  interactionColumn?: string;
+  scoreColumn?: string;
+  typeColumn?: string;
 }
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
