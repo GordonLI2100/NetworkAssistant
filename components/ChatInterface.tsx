@@ -1,10 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Send, Sparkles, Network, RotateCcw, Loader2 } from 'lucide-react';
-import { createGeminiClient, createChatSession } from '../services/geminiService';
-import { queryProteinInteractions, previewTable, listTables } from '../services/sqliteService';
+import { listTables } from '../services/sqliteService';
 import { ChatMessage, CytoscapeElement } from '../types';
-import { Chat, type PartListUnion } from '@google/genai';
 import ReactMarkdown from 'react-markdown';
+import { sendChatMessage } from '../services/chatProxy';
 
 interface InputAreaProps {
   inputValue: string;
@@ -77,38 +76,10 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
   const [isLoading, setIsLoading] = useState(false);
   const [hasStarted, setHasStarted] = useState(false);
   
-  const chatSessionRef = useRef<Chat | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const tableListRef = useRef<string[] | null>(null);
   const tableListLoadedRef = useRef(false);
-  
-  const logTokenUsage = async (msgs: ChatMessage[]) => {
-    try {
-      const client = createGeminiClient();
-      const contents = msgs
-        .filter(m => m.text && m.text.trim().length > 0)
-        .map(m => ({
-          role: m.role,
-          parts: [{ text: m.text }]
-        }));
-      const res = await client.models.countTokens({
-        model: 'gemini-2.5-flash',
-        contents
-      });
-      console.log('[Gemini][Tokens]', res);
-    } catch (err) {
-      console.error('[Gemini][Tokens][Error]', err);
-    }
-  };
-
-  // Initialize Chat Session
-  useEffect(() => {
-    if (!chatSessionRef.current) {
-      const client = createGeminiClient();
-      chatSessionRef.current = createChatSession(client);
-    }
-  }, []);
 
   // Scroll to bottom on new message
   const scrollToBottom = () => {
@@ -137,13 +108,10 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
     // Also clear and close the visualization canvas
     if (onUpdateGraph) onUpdateGraph([]);
     if (onCloseCanvas) onCloseCanvas();
-    
-    const client = createGeminiClient();
-    chatSessionRef.current = createChatSession(client);
   };
 
   const handleSend = async () => {
-    if (!inputValue.trim() || !chatSessionRef.current || isLoading) return;
+    if (!inputValue.trim() || isLoading) return;
 
     const userText = inputValue.trim();
     setInputValue('');
@@ -181,156 +149,40 @@ const ChatInterface: React.FC<ChatInterfaceProps> = ({ onOpenCanvas, onUpdateGra
         isStreaming: true
       }]);
 
-      // Initial request
       const tableHint = tableListRef.current && tableListRef.current.length
         ? `TABLE_HINTS: ${tableListRef.current.join(', ')}`
         : null;
-      const initialMessage: PartListUnion = tableHint
-        ? [{ text: userText }, { text: tableHint }]
-        : { text: userText };
 
-      console.log('[Gemini][Request] user message:', userText, 'tableHint:', tableHint);
-      let currentStream = await chatSessionRef.current.sendMessageStream({ message: initialMessage });
-      let accumulatedText = '';
+      const history = messages.concat(userMsg).map(m => ({ role: m.role, text: m.text }));
+      const response = await sendChatMessage({
+        message: userText,
+        tableHint: tableHint || undefined,
+        history
+      });
 
-      // Agent Loop: Continue processing as long as tools are being called
-      while (true) {
-          let functionCallsToProcess: any[] = [];
-          
-          // Consume the stream (Model's response + potential tool calls)
-          for await (const chunk of currentStream) {
-            console.log('[Gemini][StreamChunk]', JSON.stringify(chunk));
-            // Safely iterate through parts to handle mixed content (text + function calls)
-            const parts = chunk.candidates?.[0]?.content?.parts || [];
-            let chunkHasText = false;
-
-            for (const part of parts) {
-                if (part.text) {
-                    accumulatedText += part.text;
-                    chunkHasText = true;
-                }
-                if (part.functionCall) {
-                    functionCallsToProcess.push(part.functionCall);
-                }
-            }
-
-            if (chunkHasText) {
-                setMessages(prev => prev.map(msg => 
-                    msg.id === botMsgId 
-                    ? { ...msg, text: accumulatedText }
-                    : msg
-                ));
-            }
-          }
-
-          // If no tools were called in this turn, break the loop (Model is done)
-          if (functionCallsToProcess.length === 0) {
-              break;
-          }
-
-          // Execute Tools
-          const functionResponseParts = [];
-          for (const call of functionCallsToProcess) {
-            let functionResponseResult = {};
-
-            // TOOL 1: Fetch Data
-            if (call.name === 'fetchInteractionPartners') {
-                const args = call.args as any;
-                try {
-                    console.log('[Gemini][Tool] fetchInteractionPartners args:', args);
-                    const proteinData = await queryProteinInteractions(args.proteinName, {
-                      tableName: args.tableName,
-                      sourceColumn: args.sourceColumn,
-                      targetColumn: args.targetColumn,
-                      interactionColumn: args.interactionColumn,
-                      scoreColumn: args.scoreColumn,
-                      typeColumn: args.typeColumn,
-                      limit: args.limit
-                    });
-                    console.log('[Gemini][Tool] fetchInteractionPartners result:', proteinData);
-                    functionResponseResult = {
-                        result: proteinData ? JSON.stringify(proteinData) : "No data found for this protein."
-                    };
-                } catch (err: any) {
-                    console.error("DB query error", err);
-                    functionResponseResult = { error: err?.message || 'Database query failed' };
-                }
-            }
-            
-            // TOOL 2: Render Graph
-            else if (call.name === 'renderNetworkGraph') {
-                const args = call.args as any;
-                console.log('[Gemini][Tool] renderNetworkGraph args:', args);
-                if (onUpdateGraph && args.elements) {
-                    onUpdateGraph(args.elements);
-                }
-                if (onOpenCanvas) {
-                    onOpenCanvas();
-                }
-                
-                functionResponseResult = { result: 'Canvas updated and opened.' };
-            }
-            
-            // TOOL 3: Inspect Table Preview
-            else if (call.name === 'inspectTablePreview') {
-                const args = call.args as any;
-                try {
-                    console.log('[Gemini][Tool] inspectTablePreview args:', args);
-                    const preview = await previewTable(args.tableName, args.limit);
-                    console.log('[Gemini][Tool] inspectTablePreview result:', preview);
-                    functionResponseResult = { result: JSON.stringify(preview) };
-                } catch (err: any) {
-                    console.error("Table preview error", err);
-                    functionResponseResult = { error: err?.message || 'Unable to preview table' };
-                }
-            }
-            
-            // TOOL 4: List Tables
-            else if (call.name === 'listTables') {
-                try {
-                    console.log('[Gemini][Tool] listTables');
-                    const tables = await listTables();
-                    console.log('[Gemini][Tool] listTables result:', tables);
-                    functionResponseResult = { result: JSON.stringify(tables) };
-                } catch (err: any) {
-                    console.error("List tables error", err);
-                    functionResponseResult = { error: err?.message || 'Unable to list tables' };
-                }
-            }
-
-            functionResponseParts.push({
-                functionResponse: {
-                    name: call.name,
-                    response: functionResponseResult,
-                    id: call.id 
-                }
-            });
-          }
-
-          // Send tool results back to Gemini and get the next stream (recurse)
-          console.log('[Gemini][FunctionResponses]', JSON.stringify(functionResponseParts));
-          currentStream = await chatSessionRef.current.sendMessageStream({ message: functionResponseParts });
+      if (response?.elements && onUpdateGraph) {
+        onUpdateGraph(response.elements);
+      }
+      if (response?.elements && onOpenCanvas) {
+        onOpenCanvas();
       }
 
-      // Finalize message state
-      setMessages(prev => {
-        const updated = prev.map(msg => 
-          msg.id === botMsgId 
-            ? { ...msg, isStreaming: false }
-            : msg
-        );
-        // Fire and forget token logging for the full conversation
-        logTokenUsage(updated);
-        return updated;
-      });
+      setMessages(prev => prev.map(msg => 
+        msg.id === botMsgId 
+          ? { ...msg, text: response?.text || 'No response', isStreaming: false }
+          : msg
+      ));
 
     } catch (error) {
       console.error("Error sending message:", error);
-      setMessages(prev => [...prev, {
-        id: Date.now().toString(),
-        role: 'model',
-        text: "I apologize, but I encountered an error processing your request. Please try again."
-      }]);
+      setMessages(prev => [
+        ...prev.map(msg => msg.isStreaming ? { ...msg, isStreaming: false } : msg),
+        {
+          id: Date.now().toString(),
+          role: 'model',
+          text: "I apologize, but I encountered an error processing your request. Please try again."
+        }
+      ]);
     } finally {
       setIsLoading(false);
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
