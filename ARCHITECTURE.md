@@ -1,70 +1,54 @@
 ## NetworkAnalyst Chat – Developer Guide
 
 ### What this app does
-- Single-page Vite/React app that pairs a Gemini-powered chat with an optional network-graph side panel.
-- Users ask biology/system-networks questions; the assistant can fetch protein interactions from SQLite, stream replies, and open a Cytoscape visualization of the network it just described.
+- Vite/React SPA that pairs a Gemini-powered chat with an optional network-graph side panel.
+- Users ask biology/system-networks questions; the assistant can fetch interactions from SQLite and open a Cytoscape visualization.
+- Gemini calls are proxied through a backend `/api/chat` so the API key never ships to the browser. SQLite stays client-side via `sql.js`.
 
 ### Project layout (key files)
 - `index.html` – Tailwind CDN setup, import map, mounts `index.tsx`.
 - `index.tsx` – React entry; renders `<App />` into `#root`.
-- `App.tsx` – Page shell: header + chat + slide-in network canvas + footer; holds `graphElements` state and whether the canvas is open.
-- `components/Header.tsx` / `Footer.tsx` – Static chrome.
-- `components/ChatInterface.tsx` – Chat UI, streaming loop, tool handling, and triggers for the network canvas.
-- `components/NetworkCanvas.tsx` – Cytoscape wrapper; renders nodes/edges provided by chat.
-- `services/geminiService.ts` – Gemini client/session factory and tool definitions (list tables + table preview + interaction queries + canvas render).
-- `services/sqliteService.ts` – Read-only SQLite accessors (list tables, table preview, and interaction queries; defaults to `name1`/`name2` columns) using `sql.js` (WASM) in-browser.
+- `App.tsx` – Page shell: header + chat + slide-in, resizable network canvas; holds `graphElements` state and canvas open/width.
+- `components/ChatInterface.tsx` – Chat UI; calls backend `/api/chat`; updates canvas if elements are returned.
+- `components/NetworkCanvas.tsx` – Cytoscape wrapper; renders nodes/edges; query nodes styled distinctly.
+- `services/chatProxy.ts` – Thin fetch wrapper to backend `/api/chat`.
+- `services/sqliteService.ts` – Read-only SQLite accessors (list tables, preview, and interaction queries; defaults `name1`/`name2`) using `sql.js` (WASM) in-browser.
 - `types.ts` – Shared chat and Cytoscape element types.
-- `vite.config.ts` – Env wiring and aliases (`@` -> project root); exposes `GEMINI_API_KEY` as `process.env.API_KEY`.
+- `vite.config.ts` – Env wiring and aliases (`@` -> project root); frontend reads `VITE_API_BASE_URL` for the proxy target.
 - `public/data/` – Place your `.sqlite` file(s) here; default path is `/data/network.sqlite` when served.
 - `public/sql-wasm.wasm` – wasm file required by `sql.js` (copy from `node_modules/sql.js/dist/sql-wasm.wasm` after install).
+- `server/server.js` – Minimal backend proxy for `/api/chat`; holds the Gemini key server-side.
 
 ### Runtime flow
 1. User types in the chat input (`ChatInterface`).
-2. On send, the message is streamed through a Gemini chat session created in `geminiService`. A temporary “streaming” model message is added to state.
-3. Streaming loop:
-   - Text chunks append to the current model message in real time.
-   - If Gemini emits function calls, each call is executed locally (in-browser via `sql.js`):
-     - `listTables` → returns available tables.
-     - `inspectTablePreview` → `previewTable` (returns columns + first few rows).
-     - `fetchInteractionPartners` → `queryProteinInteractions` (SQLite lookup; read-only) using column mappings inferred from previews (defaults assume `name1`/`name2`). The JSON result is returned to Gemini.
-     - `renderNetworkGraph` → updates `graphElements` in `App` and opens the canvas via `onOpenCanvas`.
-   - The tool results are sent back into `sendMessageStream`, allowing Gemini to continue its reasoning and produce final text.
-   - Optimization: on the first user turn, the app caches table names via `listTables` and sends them as a hidden hint alongside the initial user message to reduce extra tool calls.
-4. When the model finishes, the streaming flag is cleared; the conversation stays in state.
+2. On send, the frontend calls the backend proxy (`/api/chat`) with the user message, history, and optional table hints (cached via `listTables` on first turn).
+3. The backend calls Gemini (server-side key) and returns final text and optionally Cytoscape elements.
+4. If elements are returned, the frontend updates `graphElements` and opens the canvas; the model message is appended (no client-side streaming).
 
-### Network visualization
-- `NetworkCanvas` initializes Cytoscape once, then reacts to `elements` prop changes.
-- On update it clears existing elements, adds the new nodes/edges, and runs a `cose` layout.
-- Nodes are styled by `type` (`transcription_factor` gets a diamond; default proteins are blue ellipses); edges are directed with arrowheads.
-- Toolbar actions: fit-to-screen, zoom in/out, and close (signals `App` to hide the panel).
-
-- Client creation: `createGeminiClient` uses `process.env.API_KEY` (injected from `GEMINI_API_KEY` via Vite).
-- Chat session: `createChatSession` binds to `gemini-2.5-flash`, sets a systems-biology oriented instruction, and exposes four function tools:
-  - `listTables` (discover available tables).
-  - `inspectTablePreview` (column names + first rows to infer schema).
-  - `fetchInteractionPartners` (protein lookup via SQLite; accepts table/column overrides inferred from previews; defaults to `name1`/`name2`).
-  - `renderNetworkGraph` (expects Cytoscape-style `elements`; also cue to open the canvas).
-- Data backing: `services/sqliteService.ts` reads from a local SQLite file in read-only mode via `sql.js` (WASM). No mock data is used.
+### Gemini integration and tools
+- Backend proxy: `server/server.js` uses `@google/genai` with `process.env.GEMINI_API_KEY`; applies the prompt; returns text (can be extended to return graph elements).
+- Frontend chat: `services/chatProxy.ts` posts to `/api/chat`; no direct Gemini SDK in the browser.
+- Data backing: `services/sqliteService.ts` reads from a local SQLite file in read-only mode via `sql.js` (WASM). Table hints can be passed to the backend.
 
 ### Styling and UI notes
-- Tailwind is pulled from CDN (no local PostCSS/Vite plugin). Colors and fonts (Roboto/Lora) are configured inline in `index.html`.
-- Background grid and slide animations are defined via Tailwind utility classes directly in components.
-- No standalone CSS file is present despite `index.html` referencing `/index.css`.
+- Tailwind pulled from CDN; fonts configured in `index.html`.
+- Background grid and slide animations via Tailwind utilities in components.
+- Canvas is resizable; query nodes are highlighted if `data.query=true`.
 
-### Running locally and adding your Gemini key
+### Running locally
 1. Install deps: `npm install`.
-2. Copy the wasm runtime required by `sql.js` into `public/`:
-   - `cp node_modules/sql.js/dist/sql-wasm.wasm public/sql-wasm.wasm`
-3. Create `.env.local` in the project root with your key and (optional) DB config:
+2. Copy wasm runtime: `cp node_modules/sql.js/dist/sql-wasm.wasm public/sql-wasm.wasm`.
+3. Create `.env.local`:
    ```
-   GEMINI_API_KEY=your_key_here
-   # Optional overrides (defaults shown)
+   GEMINI_API_KEY=your_key_here          # used only by the backend proxy
+   VITE_API_BASE_URL=http://localhost:3001
+   # Optional overrides for client-side SQLite
    DB_PATH=/data/network.sqlite
    DB_TABLE=interactions
    SOURCE_COLUMN=name1
    TARGET_COLUMN=name2
    ```
-   Vite loads this file and defines both `process.env.API_KEY` and `process.env.GEMINI_API_KEY`; `geminiService` reads `process.env.API_KEY`.
-4. Put your `.sqlite` file under `public/data/` (or point `DB_PATH` at your preferred location; should be a served path, e.g., `/data/myfile.sqlite`).
-5. Start dev server: `npm run dev` (defaults to `http://localhost:3000`).
-6. Open the browser, chat, and use the canvas toggle button (network icon) to view rendered graphs. SQLite is read in-browser via `sql.js`, so the DB must be fetchable over HTTP from the app.
+4. Put your `.sqlite` under `public/data/` (or adjust `DB_PATH`).
+5. Start backend proxy: `npm run dev:server` (defaults to http://localhost:3001/api/chat).
+6. Start frontend: `npm run dev`.
+7. Open the browser, chat, and use the canvas toggle. SQLite is read in-browser via `sql.js`; Gemini calls go through the backend proxy (key stays server-side).
