@@ -1,7 +1,7 @@
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
-import { GoogleGenAI, FunctionDeclaration, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import sqlite3 from 'sqlite3';
 
 const PORT = process.env.PORT || 3001;
@@ -106,13 +106,13 @@ const fetchInteractionPartnersTool = {
   name: 'fetchInteractionPartners',
   description: 'Searches the database for interaction partners of a specific gene or protein.',
   parameters: {
-    type: Type.OBJECT,
+    type: 'object',
     properties: {
-      proteinName: { type: Type.STRING },
-      tableName: { type: Type.STRING },
-      sourceColumn: { type: Type.STRING },
-      targetColumn: { type: Type.STRING },
-      limit: { type: Type.INTEGER },
+      proteinName: { type: 'string' },
+      tableName: { type: 'string' },
+      sourceColumn: { type: 'string' },
+      targetColumn: { type: 'string' },
+      limit: { type: 'integer' },
     },
     required: ['proteinName'],
   },
@@ -121,17 +121,17 @@ const fetchInteractionPartnersTool = {
 const listTablesTool = {
   name: 'listTables',
   description: 'Lists available tables.',
-  parameters: { type: Type.OBJECT, properties: {} },
+  parameters: { type: 'object', properties: {} },
 };
 
 const inspectTablePreviewTool = {
   name: 'inspectTablePreview',
   description: 'Reads column names and first few rows from a table.',
   parameters: {
-    type: Type.OBJECT,
+    type: 'object',
     properties: {
-      tableName: { type: Type.STRING },
-      limit: { type: Type.INTEGER },
+      tableName: { type: 'string' },
+      limit: { type: 'integer' },
     },
   },
 };
@@ -140,15 +140,15 @@ const renderNetworkGraphTool = {
   name: 'renderNetworkGraph',
   description: 'Returns graph elements to render a network visualization.',
   parameters: {
-    type: Type.OBJECT,
+    type: 'object',
     properties: {
       elements: {
-        type: Type.ARRAY,
+        type: 'array',
         items: {
-          type: Type.OBJECT,
+          type: 'object',
           properties: {
-            group: { type: Type.STRING },
-            data: { type: Type.OBJECT },
+            group: { type: 'string' },
+            data: { type: 'object' },
           },
         },
       },
